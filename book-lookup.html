@@ -52,10 +52,10 @@
       </div>
       <button id="searchButton" type="submit">Search</button>
     </form>
-    <p class="hint">Catalog information and cover images are supplied by Google Books and may be incomplete or vary by edition.</p>
+    <p class="hint">Catalog information and cover images are supplied by Open Library and may be incomplete or vary by edition.</p>
     <p id="status" role="status" aria-live="polite"></p>
     <section id="results" aria-label="Book search results"></section>
-    <footer>Source: <a href="https://books.google.com/" target="_blank" rel="noopener">Google Books</a>. Check the linked record for edition-specific details.</footer>
+    <footer>Source: <a href="https://openlibrary.org/" target="_blank" rel="noopener">Open Library</a>. Check the linked catalog record for edition-specific details.</footer>
   </main>
   <script>
     const form = document.getElementById('searchForm');
@@ -80,7 +80,7 @@
       const info = book.volumeInfo || {};
       const card = document.createElement('article');
       card.className = 'book';
-      const imageUrl = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail;
+      const imageUrl = info.cover_i ? `https://covers.openlibrary.org/b/id/${encodeURIComponent(info.cover_i)}-M.jpg?default=false` : null;
       if (imageUrl) {
         const img = document.createElement('img');
         img.className = 'cover';
@@ -94,24 +94,16 @@
       }
       const body = document.createElement('div');
       addText(body, 'h2', info.title || 'Title not listed');
-      addText(body, 'p', formatAuthors(info.authors), 'authors');
-      const facts = [info.publisher, info.publishedDate, info.pageCount ? `${info.pageCount} pages` : null].filter(Boolean).join(' · ');
+      addText(body, 'p', formatAuthors(info.author_name), 'authors');
+      const facts = [Array.isArray(info.publisher) ? info.publisher[0] : null, info.first_publish_year, info.number_of_pages_median ? `${info.number_of_pages_median} pages (median)` : null, info.edition_count ? `${info.edition_count} editions` : null].filter(Boolean).join(' · ');
       addText(body, 'p', facts || 'Publication details not listed', 'meta');
-      if (Array.isArray(info.industryIdentifiers) && info.industryIdentifiers.length) {
-        addText(body, 'p', info.industryIdentifiers.map(x => `${x.type.replaceAll('_','-')}: ${x.identifier}`).join(' · '), 'meta');
-      }
-      if (Array.isArray(info.categories) && info.categories.length) addText(body, 'p', `Subjects: ${info.categories.join('; ')}`, 'meta');
-      if (info.description) {
-        const details = document.createElement('details');
-        addText(details, 'summary', 'Description');
-        addText(details, 'p', info.description, 'description');
-        body.append(details);
-      }
+      if (Array.isArray(info.isbn) && info.isbn.length) addText(body, 'p', `ISBN: ${info.isbn.slice(0, 3).join(' · ')}`, 'meta');
+      if (Array.isArray(info.subject) && info.subject.length) addText(body, 'p', `Subjects: ${info.subject.slice(0, 4).join('; ')}`, 'meta');
       const link = document.createElement('a');
-      link.href = info.infoLink || `https://books.google.com/books?id=${encodeURIComponent(book.id || '')}`;
+      link.href = info.key ? `https://openlibrary.org${info.key}` : 'https://openlibrary.org/';
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.textContent = 'Open Google Books record';
+      link.textContent = 'Open Open Library record';
       body.append(link);
       card.append(body);
       results.append(card);
@@ -122,24 +114,22 @@
       const term = query.value.trim();
       if (!term) return;
       results.replaceChildren();
-      status.textContent = 'Searching Google Books…';
+      status.textContent = 'Searching Open Library…';
       button.disabled = true;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15000);
       try {
-        const prefix = { title:'intitle:', author:'inauthor:', isbn:'isbn:' }[field.value];
-        const url = new URL('https://www.googleapis.com/books/v1/volumes');
-        url.searchParams.set('q', `${prefix}${term}`);
-        url.searchParams.set('maxResults', '20');
-        url.searchParams.set('printType', 'books');
-        url.searchParams.set('orderBy', 'relevance');
+        const url = new URL('https://openlibrary.org/search.json');
+        url.searchParams.set(field.value, term);
+        url.searchParams.set('fields', 'key,title,author_name,first_publish_year,edition_count,cover_i,isbn,number_of_pages_median,publisher,subject');
+        url.searchParams.set('limit', '20');
         const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error(`Google Books returned ${response.status}.`);
+        if (!response.ok) throw new Error(`Open Library returned ${response.status}.`);
         const data = await response.json();
-        const books = Array.isArray(data.items) ? data.items : [];
+        const books = Array.isArray(data.docs) ? data.docs : [];
         if (!books.length) { status.textContent = 'No books found. Try a shorter query or another search field.'; return; }
-        status.textContent = `${books.length} result${books.length === 1 ? '' : 's'}${Number.isFinite(data.totalItems) ? ` · ${data.totalItems.toLocaleString()} total matches` : ''}`;
-        books.forEach(addBook);
+        status.textContent = `${books.length} result${books.length === 1 ? '' : 's'}${Number.isFinite(data.num_found) ? ` · ${data.num_found.toLocaleString()} total matches` : ''}`;
+        books.forEach(book => addBook({ volumeInfo: book }));
       } catch (error) {
         status.textContent = error.name === 'AbortError'
           ? 'Search timed out. Check your connection and try again.'
