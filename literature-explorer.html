@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Academic Literature Explorer</title>
+  <style>
+    :root { color-scheme:light dark; --ink:#263442; --muted:#5f6e7d; --line:#cbd5df; --card:#f5f8fa; --accent:#245b72; }
+    * { box-sizing:border-box }
+    body { font:16px/1.5 system-ui,-apple-system,sans-serif; margin:0 auto; padding:20px; max-width:920px; color:var(--ink); background:Canvas }
+    h1 { font-size:1.5rem; margin:0 0 .35rem }
+    h2 { font-size:1.08rem; line-height:1.35; margin:0 0 5px }
+    p { margin:.45rem 0 }
+    .intro,.hint,footer,.muted { color:var(--muted); font-size:.92rem }
+    form { display:grid; grid-template-columns:minmax(130px,.55fr) minmax(0,1.5fr) auto; gap:8px; align-items:end; margin-top:16px }
+    label { display:block; font-weight:650; margin-bottom:5px }
+    input,select,button { font:inherit; min-height:44px; padding:9px 11px; border:1px solid var(--line); border-radius:8px; color:inherit; background:Canvas }
+    input,select { width:100% }
+    button { color:white; background:var(--accent); border-color:var(--accent); cursor:pointer; font-weight:650 }
+    button:disabled { opacity:.65; cursor:wait }
+    .filters { display:grid; grid-template-columns:1fr 1fr auto; gap:10px; align-items:end; margin-top:10px }
+    .check { display:flex; gap:8px; align-items:center; min-height:44px; font-weight:500 }
+    .check input { width:18px; min-height:18px }
+    #status { min-height:1.5em; margin:16px 0 10px; font-weight:600 }
+    #results { display:grid; gap:12px }
+    article { border:1px solid var(--line); border-radius:10px; padding:14px; background:var(--card) }
+    .authors { font-weight:550 }
+    .meta { color:var(--muted); font-size:.9rem }
+    .abstract { white-space:pre-line; font-size:.94rem }
+    details { margin:10px 0 }
+    summary { cursor:pointer; font-weight:600 }
+    .actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:10px }
+    .actions button { min-height:36px; padding:6px 10px; font-size:.9rem }
+    #more { margin:16px 0 }
+    a { color:LinkText }
+    footer { margin-top:18px }
+    @media(max-width:620px) { body { padding:16px } form { grid-template-columns:1fr 1fr } form button { grid-column:1/-1 } .filters { grid-template-columns:1fr 1fr } .check { grid-column:1/-1 } }
+    @media(max-width:380px) { form,.filters { grid-template-columns:1fr } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Academic Literature Explorer</h1>
+    <p class="intro">Search scholarly records by topic, title, or author. Review metadata and abstracts when available, then open the source record.</p>
+    <form id="searchForm">
+      <div>
+        <label for="field">Search field</label>
+        <select id="field">
+          <option value="topic">Topic or keywords</option>
+          <option value="title">Title</option>
+          <option value="author">Author</option>
+        </select>
+      </div>
+      <div>
+        <label for="query">Search terms</label>
+        <input id="query" required maxlength="180" autocomplete="off" placeholder="e.g., climate justice Latin America">
+      </div>
+      <button id="searchButton" type="submit">Search</button>
+    </form>
+    <div class="filters">
+      <div><label for="fromYear">From year</label><input id="fromYear" type="number" min="1700" max="2100" inputmode="numeric" placeholder="Any"></div>
+      <div><label for="toYear">Through year</label><input id="toYear" type="number" min="1700" max="2100" inputmode="numeric" placeholder="Any"></div>
+      <label class="check"><input id="journalsOnly" type="checkbox"> Journal articles only</label>
+    </div>
+    <p class="hint">Crossref records are deposited by publishers and other members. Abstracts, author details, and publication types vary; a journal-article record does not by itself confirm peer review.</p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="results" aria-label="Literature search results"></section>
+    <button id="more" type="button" hidden>Load more</button>
+    <footer>Metadata from <a href="https://www.crossref.org/" target="_blank" rel="noopener">Crossref</a>. Crossref is a DOI registration agency, not a complete index of scholarship; records and abstracts may be missing. Open the publisher or repository page to confirm access and bibliographic details.</footer>
+  </main>
+  <script>
+    const form = document.getElementById('searchForm');
+    const field = document.getElementById('field');
+    const query = document.getElementById('query');
+    const fromYear = document.getElementById('fromYear');
+    const toYear = document.getElementById('toYear');
+    const journalsOnly = document.getElementById('journalsOnly');
+    const results = document.getElementById('results');
+    const status = document.getElementById('status');
+    const searchButton = document.getElementById('searchButton');
+    const moreButton = document.getElementById('more');
+    const labels = {topic:'e.g., climate justice Latin America', title:'Enter words from a title', author:'Enter an author name'};
+    let offset = 0, total = 0, currentTerm = '', activeController;
+    field.addEventListener('change', () => { query.placeholder = labels[field.value]; });
+
+    function text(parent, tag, value, cls) {
+      if (value == null || value === '') return null;
+      const node = document.createElement(tag); node.textContent = value;
+      if (cls) node.className = cls;
+      parent.append(node); return node;
+    }
+    function cleanAbstract(markup) {
+      const doc = new DOMParser().parseFromString(`<body>${markup}</body>`, 'text/html');
+      return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    function dateOf(item) {
+      const parts = item.published?.['date-parts']?.[0] || item.created?.['date-parts']?.[0] || [];
+      return parts.length ? parts.map((n,i) => i === 0 ? String(n) : String(n).padStart(2,'0')).join('-') : '';
+    }
+    function citation(item, year) {
+      const authors = (item.author || []).map(a => [a.family, a.given].filter(Boolean).join(', ')).filter(Boolean);
+      let authorText = authors.length ? authors.slice(0,20).join('; ') : 'Author not listed';
+      if (authors.length > 20) authorText += '; et al.';
+      const title = (item.title || ['Title not listed'])[0].replace(/[.\s]+$/,'');
+      const journal = (item['container-title'] || [])[0];
+      const doi = item.DOI ? ` https://doi.org/${item.DOI}` : '';
+      return `${authorText} (${year || 'n.d.'}). ${title}.${journal ? ` ${journal}.` : ''}${doi}`;
+    }
+    function addRecord(item) {
+      const card = document.createElement('article');
+      const title = (item.title || ['Untitled record'])[0];
+      text(card,'h2',title);
+      const authors = (item.author || []).map(a => [a.given,a.family].filter(Boolean).join(' ')).filter(Boolean);
+      text(card,'p',authors.length ? authors.join('; ') : 'Author not listed','authors');
+      const year = dateOf(item);
+      const journal = (item['container-title'] || [])[0];
+      const details = [year, journal, item.type?.replaceAll('-',' '), item.volume ? `vol. ${item.volume}` : '', item.issue ? `no. ${item.issue}` : '', item.page ? `pp. ${item.page}` : ''].filter(Boolean).join(' · ');
+      text(card,'p',details || 'Publication details not listed','meta');
+      const abstract = item.abstract ? cleanAbstract(item.abstract) : '';
+      if (abstract) {
+        const d = document.createElement('details'); text(d,'summary','Abstract'); text(d,'p',abstract,'abstract'); card.append(d);
+      }
+      const links = document.createElement('p'); links.className='meta';
+      if (item.DOI) text(links,'span',`DOI: ${item.DOI}`);
+      if (item.subject?.length) text(links,'p',`Subjects: ${item.subject.slice(0,6).join('; ')}`,'meta');
+      if (links.childNodes.length) card.append(links);
+      const actions = document.createElement('div'); actions.className='actions';
+      const href = item.URL || (item.DOI ? `https://doi.org/${item.DOI}` : 'https://search.crossref.org/');
+      const open = document.createElement('a'); open.href=href; open.target='_blank'; open.rel='noopener noreferrer'; open.textContent='Open record'; actions.append(open);
+      const copy = document.createElement('button'); copy.type='button'; copy.textContent='Copy citation draft';
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(citation(item,year)); copy.textContent='Citation copied'; setTimeout(()=>copy.textContent='Copy citation draft',1800); }
+        catch { status.textContent='Clipboard access is unavailable in this preview. Open the app from a secure page and try again.'; }
+      });
+      actions.append(copy); card.append(actions); results.append(card);
+    }
+    async function search(append) {
+      const term = append ? currentTerm : query.value.trim();
+      if (!term) return;
+      const start = fromYear.value.trim(), end = toYear.value.trim();
+      if (start && end && Number(start) > Number(end)) { status.textContent='Start year must be earlier than or equal to the end year.'; return; }
+      if (!append) {
+        currentTerm=term; offset=0; results.replaceChildren(); moreButton.hidden=true;
+      }
+      if (activeController) activeController.abort();
+      activeController=new AbortController();
+      const thisController=activeController;
+      status.textContent=append ? 'Loading more records…' : 'Searching Crossref…';
+      searchButton.disabled=true; moreButton.disabled=true;
+      const timer=setTimeout(()=>thisController.abort(),15000);
+      try {
+        const url=new URL('https://api.crossref.org/works');
+        url.searchParams.set(field.value==='title'?'query.title':field.value==='author'?'query.author':'query',term);
+        url.searchParams.set('rows','20'); url.searchParams.set('offset',String(offset));
+        if (journalsOnly.checked) url.searchParams.set('filter','type:journal-article');
+        const filters=[];
+        if (start) filters.push(`from-pub-date:${start}-01-01`);
+        if (end) filters.push(`until-pub-date:${end}-12-31`);
+        if (filters.length) url.searchParams.set('filter',[url.searchParams.get('filter'),...filters].filter(Boolean).join(','));
+        url.searchParams.set('select','DOI,title,author,published,created,container-title,type,volume,issue,page,abstract,URL,subject');
+        const response=await fetch(url,{signal:thisController.signal,headers:{Accept:'application/json'}});
+        if (!response.ok) throw new Error(`Crossref returned ${response.status}.`);
+        const data=await response.json(); const message=data.message || {};
+        const items=Array.isArray(message.items)?message.items:[];
+        total=Number(message['total-results'])||0;
+        if (!items.length && !append) { status.textContent='No matching records found. Try broader terms or remove a filter.'; return; }
+        items.forEach(addRecord); offset+=items.length;
+        status.textContent=`Showing ${offset} of ${total.toLocaleString()} matching Crossref records.`;
+        moreButton.hidden=offset>=total || items.length===0;
+      } catch (error) {
+        if (error.name==='AbortError') status.textContent='Search timed out. Check your connection and try again.';
+        else status.textContent=`Search failed. ${error.message || 'Check your connection and try again.'}`;
+      } finally {
+        clearTimeout(timer);
+        if (activeController===thisController) { searchButton.disabled=false; moreButton.disabled=false; }
+      }
+    }
+    form.addEventListener('submit',e=>{e.preventDefault();search(false)});
+    moreButton.addEventListener('click',()=>search(true));
+  </script>
+</body>
+</html>

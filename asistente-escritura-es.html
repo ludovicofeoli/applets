@@ -8,21 +8,24 @@
   <style>
     :root { color-scheme:light dark; --ink:#263442; --muted:#5f6e7d; --line:#cbd5df; --card:#f5f8fa; --accent:#245b72; }
     * { box-sizing:border-box }
-    body { font:16px/1.5 system-ui,-apple-system,sans-serif; margin:0 auto; padding:20px; max-width:760px; color:var(--ink); background:Canvas }
+    body { font:16px/1.5 system-ui,-apple-system,sans-serif; margin:0 auto; padding:20px; max-width:780px; color:var(--ink); background:Canvas }
     h1 { font-size:1.45rem; line-height:1.2; margin:0 0 .5rem }
-    p { margin:.5rem 0 }
-    label { display:block; font-weight:600; margin:16px 0 6px }
-    input,button { font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; color:inherit; background:Canvas }
-    input { width:100%; min-height:46px }
-    button { min-height:46px; color:white; background:var(--accent); border-color:var(--accent); cursor:pointer; font-weight:600 }
+    label { display:block; font-weight:650; margin:16px 0 6px }
+    input,select,button { font:inherit; min-height:46px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; color:inherit; background:Canvas }
+    input,select { width:100% }
+    button { color:white; background:var(--accent); border-color:var(--accent); cursor:pointer; font-weight:650 }
     button:disabled { opacity:.65; cursor:wait }
-    form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-top:8px }
+    form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end }
     #status { min-height:1.5em; margin:14px 0 8px; font-weight:600 }
-    .hint,footer { color:var(--muted); font-size:.92rem }
+    .hint,footer,.muted { color:var(--muted); font-size:.92rem }
     .notice { padding:12px; border-left:3px solid var(--accent); background:var(--card); border-radius:4px; margin:12px 0; color:var(--muted); font-size:.92rem }
-    #out { display:grid; gap:8px }
-    details { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--card) }
-    summary { cursor:pointer; font-weight:650 }
+    #results { display:grid; gap:10px }
+    article { border:1px solid var(--line); border-radius:9px; padding:12px; background:var(--card) }
+    h2 { font-size:1.05rem; margin:0 0 6px }
+    .tag { color:var(--muted); font-size:.9rem }
+    .definition { margin:8px 0 }
+    .word-list { display:flex; flex-wrap:wrap; gap:6px; padding:0; list-style:none }
+    .word-list li { border:1px solid var(--line); border-radius:999px; padding:3px 9px; font-size:.92rem }
     a { color:LinkText }
     footer { margin-top:18px }
     @media(max-width:420px) { body { padding:16px } form { grid-template-columns:1fr } }
@@ -31,92 +34,103 @@
 <body>
   <main>
     <h1>Asistente de escritura en español</h1>
-    <p>Busca palabras por significado, sonido o escritura.</p>
-    <label for="mode">Tipo de búsqueda</label>
-    <select id="mode" aria-describedby="modeHint">
-      <option value="ml">Palabras de significado parecido</option>
-      <option value="sl">Palabras de sonido parecido</option>
-      <option value="sp">Palabras de escritura parecida</option>
+    <p>Consulta definiciones, sinónimos o antónimos asociados a una palabra.</p>
+    <label for="mode">Qué quieres consultar</label>
+    <select id="mode">
+      <option value="definition">Definición y acepciones</option>
+      <option value="synonyms">Sinónimos</option>
+      <option value="antonyms">Antónimos</option>
     </select>
-    <p class="hint" id="modeHint">Describe una idea concreta, por ejemplo: «preocupación excesiva por lo que podría salir mal».</p>
-    <label for="query" id="queryLabel">Idea o descripción</label>
+    <label for="query">Palabra</label>
     <form id="searchForm">
-      <input id="query" required maxlength="120" autocomplete="off" placeholder="Describe una idea, sensación o conducta">
+      <input id="query" required maxlength="100" autocomplete="off" placeholder="Escribe una palabra en español">
       <button id="searchButton" type="submit">Buscar</button>
     </form>
+    <p class="hint">La consulta es por palabra; prueba una forma básica, como «temer» o «temor». Los resultados se organizan por acepción.</p>
     <p id="status" role="status" aria-live="polite"></p>
-    <div id="out"></div>
-    <footer>Vocabulario en español · Sugerencias de <a href="https://www.datamuse.com/api/" target="_blank" rel="noopener">Datamuse</a>, basado en un corpus de libros en español. Son candidatos ordenados automáticamente, no sinónimos confirmados ni recomendaciones de uso. La cobertura y las variantes regionales pueden ser limitadas.</footer>
+    <div id="results"></div>
+    <footer>Datos servidos por <a href="https://rae-api.com/docs/" target="_blank" rel="noopener">RAE API</a>, un servicio no oficial que expone datos del DLE. Sus respuestas pueden estar incompletas o cambiar; límite gratuito publicado: 100 consultas diarias. Para verificar el contexto, abre la <a id="dleLink" href="https://dle.rae.es/" target="_blank" rel="noopener">entrada en el DLE oficial</a>.</footer>
   </main>
   <script>
     const form = document.getElementById('searchForm');
-    const query = document.getElementById('query');
-    const status = document.getElementById('status');
-    const out = document.getElementById('out');
-    const button = document.getElementById('searchButton');
     const mode = document.getElementById('mode');
-    const modeHint = document.getElementById('modeHint');
-    const queryLabel = document.getElementById('queryLabel');
-    const modeCopy = {
-      ml: ['Idea o descripción', 'Describe una idea concreta, por ejemplo: «preocupación excesiva por lo que podría salir mal».', 'Describe una idea o concepto'],
-      sl: ['Palabra o frase', 'Escribe una palabra o frase para buscar formas de sonido parecido.', 'Escribe una palabra o frase'],
-      sp: ['Palabra o patrón', 'Busca palabras escritas de forma parecida. Puedes usar * para representar cualquier cantidad de letras y ? para una letra.', 'Escribe una palabra o patrón']
-    };
-    mode.addEventListener('change', () => {
-      const copy = modeCopy[mode.value];
-      queryLabel.textContent = copy[0];
-      modeHint.textContent = copy[1];
-      query.placeholder = copy[2];
-    });
+    const input = document.getElementById('query');
+    const status = document.getElementById('status');
+    const results = document.getElementById('results');
+    const button = document.getElementById('searchButton');
+    const dleLink = document.getElementById('dleLink');
+    const esc = encodeURIComponent;
+
+    function add(parent, tag, value, className) {
+      if (value == null || value === '') return null;
+      const node = document.createElement(tag);
+      node.textContent = value;
+      if (className) node.className = className;
+      parent.append(node);
+      return node;
+    }
+    function makeList(parent, label, words) {
+      const clean = [...new Set((words || []).map(x => typeof x === 'string' ? x : x?.word).filter(Boolean))];
+      if (!clean.length) return;
+      add(parent, 'h3', label);
+      const list = document.createElement('ul');
+      list.className = 'word-list';
+      clean.forEach(word => add(list, 'li', word));
+      parent.append(list);
+    }
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      const phrase = query.value.trim();
-      if (!phrase) return;
-      out.replaceChildren();
-      status.textContent = 'Buscando…';
+      const word = input.value.trim();
+      if (!word) return;
+      results.replaceChildren();
+      status.textContent = 'Consultando el diccionario…';
       button.disabled = true;
+      dleLink.href = `https://dle.rae.es/${esc(word)}`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
       try {
-        const url = new URL('https://api.datamuse.com/words');
-        url.searchParams.set(mode.value, phrase);
-        url.searchParams.set('v', 'es');
-        url.searchParams.set('max', '12');
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error(`El servicio de vocabulario respondió con el código ${response.status}.`);
-        const words = await response.json();
-        if (!Array.isArray(words)) throw new Error('El servicio devolvió una respuesta inesperada.');
-        if (!words.length) {
-          status.textContent = mode.value === 'ml'
-            ? 'No encontré resultados. Prueba con una sola palabra clave o una descripción más breve; la cobertura en español puede ser limitada.'
-            : 'No encontré resultados. Prueba con otra palabra o un patrón menos específico.';
+        const response = await fetch(`https://rae-api.com/api/words/${esc(word)}`, { signal:controller.signal, headers:{Accept:'application/json'} });
+        if (response.status === 429) throw new Error('Se alcanzó el límite temporal de consultas. Espera un poco o consulta el DLE oficial.');
+        if (!response.ok) throw new Error(`El servicio respondió con el código ${response.status}.`);
+        const payload = await response.json();
+        if (!payload.ok || !payload.data) {
+          const suggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
+          status.textContent = suggestions.length ? `No encontré «${word}». Prueba: ${suggestions.join(', ')}.` : `No encontré «${word}» en esta fuente.`;
           return;
         }
-        status.textContent = `${words.length} palabras sugeridas para «${phrase}»`;
-        const note = document.createElement('p');
-        note.className = 'notice';
-        note.textContent = mode.value === 'ml'
-          ? 'Estas palabras son posibilidades, no equivalencias garantizadas. Revisa el significado y el contexto antes de usarlas. Si los resultados son demasiado generales, describe con más precisión la emoción, el rasgo o la conducta.'
-          : 'Son coincidencias aproximadas de sonido o escritura; no necesariamente tienen relación de significado.';
-        out.append(note);
-        for (const item of words) {
-          if (!item || typeof item.word !== 'string') continue;
-          const details = document.createElement('details');
-          const summary = document.createElement('summary');
-          summary.textContent = item.word;
-          details.append(summary);
-          const link = document.createElement('a');
-          link.href = `https://dle.rae.es/${encodeURIComponent(item.word)}`;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = 'Consultar en el Diccionario de la lengua española (RAE)';
-          details.append(link);
-          out.append(details);
+        const data = payload.data;
+        const meanings = Array.isArray(data.meanings) ? data.meanings : [];
+        const senses = meanings.flatMap(m => (m.senses || []).map(s => ({...s, lemma:m.lemma, origin:m.origin})));
+        let shown = senses;
+        if (mode.value === 'synonyms') shown = senses.filter(s => (s.synonyms_v2 || s.synonyms || []).length);
+        if (mode.value === 'antonyms') shown = senses.filter(s => (s.antonyms_v2 || s.antonyms || []).length);
+        if (!shown.length) {
+          status.textContent = mode.value === 'definition'
+            ? `Encontré la palabra «${data.word}», pero no hay acepciones disponibles.`
+            : `No encontré ${mode.value === 'synonyms' ? 'sinónimos' : 'antónimos'} para «${data.word}» en las acepciones devueltas. Comprueba la entrada en el DLE oficial.`;
+          return;
+        }
+        status.textContent = `${shown.length} ${shown.length === 1 ? 'acepción' : 'acepciones'}${mode.value === 'synonyms' ? ' con sinónimos' : mode.value === 'antonyms' ? ' con antónimos' : ''} para «${data.word}»`;
+        for (const sense of shown) {
+          const card = document.createElement('article');
+          add(card, 'h2', `${sense.lemma || data.word}${sense.meaning_number ? ` · ${sense.meaning_number}` : ''}`);
+          add(card, 'p', (sense.category_labels || []).join(', '), 'tag');
+          add(card, 'p', sense.description || sense.raw || 'Definición no disponible.', 'definition');
+          if (mode.value !== 'antonyms') makeList(card, 'Sinónimos y voces afines', sense.synonyms_v2 || sense.synonyms);
+          if (mode.value !== 'synonyms') makeList(card, 'Antónimos', sense.antonyms_v2 || sense.antonyms);
+          if (Array.isArray(sense.examples) && sense.examples.length) {
+            const details = document.createElement('details');
+            add(details, 'summary', 'Ejemplos');
+            const list = document.createElement('ul');
+            sense.examples.forEach(example => add(list, 'li', example));
+            details.append(list); card.append(details);
+          }
+          results.append(card);
         }
       } catch (error) {
         status.textContent = error.name === 'AbortError'
-          ? 'La búsqueda tardó demasiado. Comprueba la conexión e inténtalo de nuevo.'
-          : `No se pudo completar la búsqueda. ${error.message || 'Comprueba la conexión e inténtalo de nuevo.'}`;
+          ? 'La consulta tardó demasiado. Inténtalo de nuevo o abre el DLE oficial.'
+          : `No se pudo consultar la API. ${error.message || 'Comprueba tu conexión.'}`;
       } finally {
         clearTimeout(timer);
         button.disabled = false;
