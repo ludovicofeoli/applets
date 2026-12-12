@@ -83,7 +83,14 @@
         if (!response.ok) throw new Error(`The vocabulary service returned ${response.status}.`);
         const words = await response.json();
         if (!Array.isArray(words)) throw new Error('The vocabulary service returned an unexpected response.');
-        if (!words.length) { status.textContent = 'No suggestions found. Try a different word or a shorter, more specific description.'; return; }
+        if (!words.length) {
+          status.textContent = mode.value === 'rel_ant'
+            ? `No direct antonym is listed for “${term}” in this source. Antonyms depend on a word’s sense; try a related form or search its synonyms for another candidate.`
+            : mode.value === 'rel_syn'
+              ? `No synonyms are listed for “${term}” in this source. Try a base form or a related word.`
+              : 'No suggestions found. Try a different word or a shorter, more specific description.';
+          return;
+        }
         status.textContent = mode.value === 'ml'
           ? `Top ${words.length} ranked candidates for “${term}”`
           : `${words.length} ${mode.value === 'rel_syn' ? 'possible synonyms' : mode.value === 'rel_ant' ? 'possible antonyms' : 'associated words'}`;
