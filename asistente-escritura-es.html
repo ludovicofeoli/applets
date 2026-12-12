@@ -31,9 +31,15 @@
 <body>
   <main>
     <h1>Asistente de escritura en español</h1>
-    <p>Describe una idea para encontrar palabras que quizá expresen lo que buscas.</p>
-    <label for="query">¿Qué quieres expresar?</label>
-    <p class="hint">Prueba con una descripción concreta: «preocupación excesiva por lo que podría salir mal».</p>
+    <p>Busca palabras por significado, sonido o escritura.</p>
+    <label for="mode">Tipo de búsqueda</label>
+    <select id="mode" aria-describedby="modeHint">
+      <option value="ml">Palabras de significado parecido</option>
+      <option value="sl">Palabras de sonido parecido</option>
+      <option value="sp">Palabras de escritura parecida</option>
+    </select>
+    <p class="hint" id="modeHint">Describe una idea concreta, por ejemplo: «preocupación excesiva por lo que podría salir mal».</p>
+    <label for="query" id="queryLabel">Idea o descripción</label>
     <form id="searchForm">
       <input id="query" required maxlength="120" autocomplete="off" placeholder="Describe una idea, sensación o conducta">
       <button id="searchButton" type="submit">Buscar</button>
@@ -48,6 +54,20 @@
     const status = document.getElementById('status');
     const out = document.getElementById('out');
     const button = document.getElementById('searchButton');
+    const mode = document.getElementById('mode');
+    const modeHint = document.getElementById('modeHint');
+    const queryLabel = document.getElementById('queryLabel');
+    const modeCopy = {
+      ml: ['Idea o descripción', 'Describe una idea concreta, por ejemplo: «preocupación excesiva por lo que podría salir mal».', 'Describe una idea o concepto'],
+      sl: ['Palabra o frase', 'Escribe una palabra o frase para buscar formas de sonido parecido.', 'Escribe una palabra o frase'],
+      sp: ['Palabra o patrón', 'Busca palabras escritas de forma parecida. Puedes usar * para representar cualquier cantidad de letras y ? para una letra.', 'Escribe una palabra o patrón']
+    };
+    mode.addEventListener('change', () => {
+      const copy = modeCopy[mode.value];
+      queryLabel.textContent = copy[0];
+      modeHint.textContent = copy[1];
+      query.placeholder = copy[2];
+    });
     form.addEventListener('submit', async event => {
       event.preventDefault();
       const phrase = query.value.trim();
@@ -59,7 +79,7 @@
       const timer = setTimeout(() => controller.abort(), 12000);
       try {
         const url = new URL('https://api.datamuse.com/words');
-        url.searchParams.set('ml', phrase);
+        url.searchParams.set(mode.value, phrase);
         url.searchParams.set('v', 'es');
         url.searchParams.set('max', '12');
         const response = await fetch(url, { signal: controller.signal });
@@ -67,13 +87,17 @@
         const words = await response.json();
         if (!Array.isArray(words)) throw new Error('El servicio devolvió una respuesta inesperada.');
         if (!words.length) {
-          status.textContent = 'No encontré sugerencias. Prueba con una descripción más breve o con otras palabras.';
+          status.textContent = mode.value === 'ml'
+            ? 'No encontré resultados. Prueba con una sola palabra clave o una descripción más breve; la cobertura en español puede ser limitada.'
+            : 'No encontré resultados. Prueba con otra palabra o un patrón menos específico.';
           return;
         }
         status.textContent = `${words.length} palabras sugeridas para «${phrase}»`;
         const note = document.createElement('p');
         note.className = 'notice';
-        note.textContent = 'Estas palabras son posibilidades, no equivalencias garantizadas. Revisa el significado y el contexto antes de usarlas. Si los resultados son demasiado generales, describe con más precisión la emoción, el rasgo o la conducta.';
+        note.textContent = mode.value === 'ml'
+          ? 'Estas palabras son posibilidades, no equivalencias garantizadas. Revisa el significado y el contexto antes de usarlas. Si los resultados son demasiado generales, describe con más precisión la emoción, el rasgo o la conducta.'
+          : 'Son coincidencias aproximadas de sonido o escritura; no necesariamente tienen relación de significado.';
         out.append(note);
         for (const item of words) {
           if (!item || typeof item.word !== 'string') continue;
