@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Writing &amp; vocabulary assistant</title>
+  <style>
+    :root { color-scheme: light dark; --ink:#263442; --muted:#5f6e7d; --line:#cbd5df; --card:#f5f8fa; --accent:#245b72; }
+    * { box-sizing:border-box }
+    body { font:16px/1.5 system-ui,-apple-system,sans-serif; margin:0 auto; padding:20px; max-width:760px; color:var(--ink); background:Canvas; }
+    h1 { font-size:1.45rem; line-height:1.2; margin:0 0 .5rem }
+    p { margin:.5rem 0 }
+    label { display:block; font-weight:600; margin:16px 0 6px }
+    input,select,button { font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; color:inherit; background:Canvas; }
+    input,select { width:100%; min-height:44px }
+    button { min-height:44px; color:white; background:var(--accent); border-color:var(--accent); cursor:pointer; font-weight:600 }
+    button:disabled { opacity:.65; cursor:wait }
+    form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-top:8px }
+    #status { min-height:1.5em; margin:14px 0 8px; font-weight:600 }
+    .hint,.notice,footer { color:var(--muted); font-size:.92rem }
+    .notice { padding:12px; border-left:3px solid var(--accent); background:var(--card); border-radius:4px; margin:12px 0 }
+    #out { display:grid; gap:8px }
+    details { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--card) }
+    summary { cursor:pointer; font-weight:650 }
+    details p { font-size:.94rem; margin:.65rem 0 }
+    a { color:LinkText }
+    footer { margin-top:18px }
+    @media (max-width:420px) { body { padding:16px } form { grid-template-columns:1fr } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Writing &amp; vocabulary assistant</h1>
+    <p>Find possible words, then check whether they fit your meaning and tone.</p>
+    <label for="mode">Search mode</label>
+    <select id="mode">
+      <option value="ml">Describe a concept</option>
+      <option value="rel_syn">Synonyms for a word</option>
+      <option value="rel_ant">Antonyms for a word</option>
+      <option value="rel_trg">Associated words</option>
+    </select>
+    <p class="hint" id="modeHint">Describe the idea briefly. For a more focused search, include the feeling or behavior, such as “excessive anxiety about possible problems.”</p>
+    <form id="searchForm">
+      <input id="query" required maxlength="120" autocomplete="off" placeholder="A phrase or word" aria-label="Phrase or word to search">
+      <button id="searchButton" type="submit">Search</button>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="out"></div>
+    <footer>English vocabulary · Results from <a href="https://www.datamuse.com/api/" target="_blank" rel="noopener">Datamuse</a>. Concept searches return ranked suggestions, not confirmed synonyms; synonym and antonym modes use separate lexical relations. Select a result to view available definitions.</footer>
+  </main>
+  <script>
+    const mode = document.getElementById('mode');
+    const form = document.getElementById('searchForm');
+    const query = document.getElementById('query');
+    const status = document.getElementById('status');
+    const out = document.getElementById('out');
+    const button = document.getElementById('searchButton');
+    const hint = document.getElementById('modeHint');
+    const hints = {
+      ml: 'Describe the idea briefly. For a more focused search, include the feeling or behavior, such as “excessive anxiety about possible problems.”',
+      rel_syn: 'Enter one word. These are lexical alternatives; check the definitions and context before substituting.',
+      rel_ant: 'Enter one word to find possible opposites.',
+      rel_trg: 'Enter a word to find words commonly associated with it; these are not necessarily synonyms.'
+    };
+    mode.addEventListener('change', () => { hint.textContent = hints[mode.value]; query.placeholder = mode.value === 'ml' ? 'Describe an idea or situation' : 'Enter a word'; });
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const term = query.value.trim();
+      if (!term) return;
+      out.replaceChildren();
+      status.textContent = 'Searching…';
+      button.disabled = true;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const url = new URL('https://api.datamuse.com/words');
+        url.searchParams.set(mode.value, term);
+        url.searchParams.set('max', mode.value === 'ml' ? '12' : '20');
+        url.searchParams.set('md', 'd');
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(`The vocabulary service returned ${response.status}.`);
+        const words = await response.json();
+        if (!Array.isArray(words)) throw new Error('The vocabulary service returned an unexpected response.');
+        if (!words.length) { status.textContent = 'No suggestions found. Try a different word or a shorter, more specific description.'; return; }
+        status.textContent = mode.value === 'ml'
+          ? `Top ${words.length} ranked candidates for “${term}”`
+          : `${words.length} ${mode.value === 'rel_syn' ? 'possible synonyms' : mode.value === 'rel_ant' ? 'possible antonyms' : 'associated words'}`;
+        if (mode.value === 'ml') {
+          const note = document.createElement('p');
+          note.className = 'notice';
+          note.textContent = 'These are broad, automatically ranked candidates—not phrase matches or guaranteed equivalents. If the list feels off-target, describe the specific feeling, trait, or behavior rather than the whole situation.';
+          out.append(note);
+        }
+        for (const item of words) {
+          if (!item || typeof item.word !== 'string') continue;
+          const details = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = item.word;
+          details.append(summary);
+          for (const definition of (item.defs || []).slice(0, 3)) {
+            const paragraph = document.createElement('p');
+            const parts = definition.split('\t');
+            paragraph.textContent = parts.length > 1 ? `${parts[0]} — ${parts.slice(1).join(' ')}` : definition;
+            details.append(paragraph);
+          }
+          const link = document.createElement('a');
+          link.href = `https://www.merriam-webster.com/dictionary/${encodeURIComponent(item.word)}`;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = 'Look up definition';
+          details.append(link);
+          out.append(details);
+        }
+      } catch (error) {
+        status.textContent = error.name === 'AbortError'
+          ? 'Search timed out. Check your connection and try again.'
+          : `Search failed. ${error.message || 'Check your connection and try again.'}`;
+      } finally {
+        clearTimeout(timer);
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
